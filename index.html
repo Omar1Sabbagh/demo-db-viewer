@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Demo DB Viewer</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, "Segoe UI", Tahoma, sans-serif; background: #f5f6f8; color: #1f2937; }
+    header { background: #111827; color: #fff; padding: 16px 24px; }
+    header h1 { margin: 0; font-size: 20px; }
+    header p { margin: 4px 0 0; font-size: 13px; color: #9ca3af; }
+    main { max-width: 1100px; margin: 24px auto; padding: 0 16px; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    .tabs button { border: 1px solid #d1d5db; background: #fff; padding: 8px 14px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+    .tabs button.active { background: #111827; color: #fff; border-color: #111827; }
+    .card { background: #fff; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { padding: 10px 14px; text-align: right; border-bottom: 1px solid #eef0f3; white-space: nowrap; }
+    th { background: #f9fafb; font-weight: 600; color: #374151; }
+    td.num { font-variant-numeric: tabular-nums; }
+    .status { padding: 24px; text-align: center; color: #6b7280; }
+    .error { color: #b91c1c; }
+    .count { font-size: 13px; color: #6b7280; margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Demo DB Viewer</h1>
+    <p>Supabase project: aaiqwjygxyszitwkbyfg</p>
+  </header>
+  <main>
+    <div class="tabs" id="tabs"></div>
+    <div class="count" id="count"></div>
+    <div class="card" id="content"><div class="status">جارٍ التحميل...</div></div>
+  </main>
+
+  <script>
+    const SUPABASE_URL = "https://aaiqwjygxyszitwkbyfg.supabase.co";
+    const PUBLISHABLE_KEY = "sb_publishable_R5Gjr3LLAfzo3qLFR0a2iA_4eYStn6H";
+
+    // Each tab: table name, columns to request, and column labels to show
+    const TABLES = {
+      customers: {
+        label: "العملاء",
+        select: "id,full_name,email,created_at",
+        columns: { id: "#", full_name: "الاسم", email: "البريد", created_at: "تاريخ التسجيل" },
+      },
+      products: {
+        label: "المنتجات",
+        select: "id,name,price_cents,stock",
+        columns: { id: "#", name: "المنتج", price_cents: "السعر (سنت)", stock: "المخزون" },
+        numeric: ["price_cents", "stock"],
+      },
+      orders: {
+        label: "الطلبات",
+        select: "id,status,created_at,customers(full_name)",
+        columns: { id: "#", "customers.full_name": "العميل", status: "الحالة", created_at: "التاريخ" },
+      },
+      order_items: {
+        label: "بنود الطلبات",
+        select: "id,order_id,quantity,unit_price_cents,products(name)",
+        columns: { id: "#", order_id: "رقم الطلب", "products.name": "المنتج", quantity: "الكمية", unit_price_cents: "سعر الوحدة (سنت)" },
+        numeric: ["quantity", "unit_price_cents"],
+      },
+    };
+
+    const tabsEl = document.getElementById("tabs");
+    const contentEl = document.getElementById("content");
+    const countEl = document.getElementById("count");
+
+    function cell(row, key) {
+      if (key.includes(".")) {
+        const [rel, col] = key.split(".");
+        const v = row[rel];
+        const obj = Array.isArray(v) ? v[0] : v;
+        return obj ? obj[col] : "";
+      }
+      return row[key];
+    }
+
+    function render(rows, cfg) {
+      const keys = Object.keys(cfg.columns);
+      if (!rows.length) {
+        contentEl.innerHTML = '<div class="status">لا توجد بيانات</div>';
+        countEl.textContent = "0 صف";
+        return;
+      }
+      const head = keys.map(k => `<th>${cfg.columns[k]}</th>`).join("");
+      const body = rows.map(r => {
+        const tds = keys.map(k => {
+          const v = cell(r, k);
+          const isNum = (cfg.numeric || []).includes(k);
+          const text = v === null || v === undefined ? "—" : String(v);
+          return `<td class="${isNum ? "num" : ""}">${escapeHtml(text)}</td>`;
+        }).join("");
+        return `<tr>${tds}</tr>`;
+      }).join("");
+      contentEl.innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+      countEl.textContent = `${rows.length} صف`;
+    }
+
+    function escapeHtml(s) {
+      return s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    async function load(name) {
+      const cfg = TABLES[name];
+      [...tabsEl.children].forEach(b => b.classList.toggle("active", b.dataset.name === name));
+      contentEl.innerHTML = '<div class="status">جارٍ التحميل...</div>';
+      countEl.textContent = "";
+      try {
+        const res = await fetch(`${SUPABASE_URL}/rest/v1/${name}?select=${encodeURIComponent(cfg.select)}&order=id`, {
+          headers: { apikey: PUBLISHABLE_KEY, Authorization: `Bearer ${PUBLISHABLE_KEY}` },
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+        render(await res.json(), cfg);
+      } catch (e) {
+        contentEl.innerHTML = `<div class="status error">تعذّر تحميل البيانات<br><small>${escapeHtml(String(e.message))}</small></div>`;
+      }
+    }
+
+    Object.keys(TABLES).forEach((name, i) => {
+      const b = document.createElement("button");
+      b.textContent = TABLES[name].label;
+      b.dataset.name = name;
+      b.onclick = () => load(name);
+      tabsEl.appendChild(b);
+      if (i === 0) load(name);
+    });
+  </script>
+</body>
+</html>
